@@ -18,6 +18,8 @@ export class VcpkgRunner {
   protected static readonly VCPKG_DISABLE_METRICS = "VCPKG_DISABLE_METRICS";
   private static readonly VCPKG_BINARY_SOURCES_GHA = 'clear;x-gha,readwrite';
   private static readonly VCPKG_FORCE_SYSTEM_BINARIES = "VCPKG_FORCE_SYSTEM_BINARIES";
+  // The bootstrap script downloads the vcpkg executable, which can fail transiently (e.g. curl error 22 or 618): it is run once more after this delay.
+  private static readonly BOOTSTRAP_RETRY_DELAY_MS = 30000;
 
   public static async create(
     baseUtil: baseutillib.BaseUtilLib,
@@ -502,6 +504,10 @@ export class VcpkgRunner {
     return needRebuild;
   }
 
+  private sleep(milliseconds: number): Promise<void> {
+    return new Promise<void>(resolve => setTimeout(resolve, milliseconds));
+  }
+
   private async build(): Promise<void> {
     // Build vcpkg.
     let bootstrapFileName = 'bootstrap-vcpkg';
@@ -516,21 +522,30 @@ export class VcpkgRunner {
     if (process.arch === 'arm64')
       this.baseUtils.baseLib.setVariable(VcpkgRunner.VCPKG_FORCE_SYSTEM_BINARIES, "1");
 
+    const bootstrapFullPath: string = path.join(this.vcpkgDestPath, bootstrapFileName);
+    let shellPath: string;
+    let shellArgs: string[];
     if (this.baseUtils.isWin32()) {
-      const cmdPath: string = await this.baseUtils.baseLib.which('cmd.exe', true);
-      const cmdTool = this.baseUtils.baseLib.tool(cmdPath);
-      cmdTool.arg(['/c', path.join(this.vcpkgDestPath, bootstrapFileName)]);
-      this.baseUtils.throwIfErrorCode(await cmdTool.exec(this.options));
+      shellPath = await this.baseUtils.baseLib.which('cmd.exe', true);
+      shellArgs = ['/c', bootstrapFullPath];
     } else {
-      const shPath: string = await this.baseUtils.baseLib.which('sh', true);
-      const shTool = this.baseUtils.baseLib.tool(shPath);
-      const bootstrapFullPath: string = path.join(this.vcpkgDestPath, bootstrapFileName);
-      if (!this.baseUtils.isWin32()) {
-        await this.baseUtils.baseLib.execSync('chmod', ["+x", bootstrapFullPath]);
-      }
-      shTool.arg(['-c', bootstrapFullPath]);
-      this.baseUtils.throwIfErrorCode(await shTool.exec(this.options));
+      shellPath = await this.baseUtils.baseLib.which('sh', true);
+      await this.baseUtils.baseLib.execSync('chmod', ["+x", bootstrapFullPath]);
+      shellArgs = ['-c', bootstrapFullPath];
     }
+    const runBootstrap = async (): Promise<number> => {
+      const shellTool = this.baseUtils.baseLib.tool(shellPath);
+      shellTool.arg(shellArgs);
+      return await shellTool.exec(this.options);
+    };
+
+    let exitCode = await runBootstrap();
+    if (exitCode !== 0) {
+      this.baseUtils.baseLib.warning(`Bootstrapping vcpkg failed with exit code ${exitCode}. Retrying in ${VcpkgRunner.BOOTSTRAP_RETRY_DELAY_MS / 1000} seconds.`);
+      await this.sleep(VcpkgRunner.BOOTSTRAP_RETRY_DELAY_MS);
+      exitCode = await runBootstrap();
+    }
+    this.baseUtils.throwIfErrorCode(exitCode);
 
     // After a build, refetch the commit id of the vcpkg's repo, and store it into the file.
     const builtCommitId = await VcpkgRunner.getCommitId(this.baseUtils, this.vcpkgDestPath);
