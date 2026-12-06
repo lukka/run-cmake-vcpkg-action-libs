@@ -126,6 +126,7 @@ testutils.testWithHeader('run-vcpkg must run the bootstrap again after a delay w
   // Assert.
   expect(bootstrapRuns()).toBe(2);
   expect(sleepMock).toHaveBeenCalledTimes(1);
+  expect(sleepMock).toHaveBeenCalledWith(30000);
   expect(mock.exportedBaselib.warning).toHaveBeenCalledTimes(1);
   expect(mock.exportedBaselib.error).toHaveBeenCalledTimes(0);
 });
@@ -133,11 +134,15 @@ testutils.testWithHeader('run-vcpkg must run the bootstrap again after a delay w
 testutils.testWithHeader('run-vcpkg must fail when the bootstrap fails again after the delay, and not run it a third time.', async () => {
   mock.answersMocks.reset(answers(1));
   const { vcpkg, sleepMock } = await createRunner();
+  sleepMock.mockImplementation(async () => {
+    mock.answersMocks.reset(answers(2));
+  });
 
   // Act and assert.
-  await expect(vcpkg.run()).rejects.toThrow("Last command execution failed with error code '1'.");
+  await expect(vcpkg.run()).rejects.toThrow("Last command execution failed with error code '2'.");
   expect(bootstrapRuns()).toBe(2);
   expect(sleepMock).toHaveBeenCalledTimes(1);
+  expect(sleepMock).toHaveBeenCalledWith(30000);
   expect(mock.exportedBaselib.warning).toHaveBeenCalledTimes(1);
   expect(mock.exportedBaselib.error).toHaveBeenCalledTimes(1);
 });
