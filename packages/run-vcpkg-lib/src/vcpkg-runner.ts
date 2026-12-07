@@ -18,7 +18,7 @@ export class VcpkgRunner {
   protected static readonly VCPKG_DISABLE_METRICS = "VCPKG_DISABLE_METRICS";
   private static readonly VCPKG_BINARY_SOURCES_GHA = 'clear;x-gha,readwrite';
   private static readonly VCPKG_FORCE_SYSTEM_BINARIES = "VCPKG_FORCE_SYSTEM_BINARIES";
-  // The bootstrap script downloads the vcpkg executable, which can fail transiently (e.g. curl error 22 or 618): it is run once more after this delay.
+  // Retry once after a delay because downloading the vcpkg executable can fail transiently.
   private static readonly BOOTSTRAP_RETRY_DELAY_MS = 30000;
 
   public static async create(
